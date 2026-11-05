@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Music, Sparkles, ShieldCheck, AlertCircle, Video, Layers, Server } from 'lucide-react';
+import { Music, Sparkles, ShieldCheck, AlertCircle, Video, Layers, Server, FileSpreadsheet, Link2 } from 'lucide-react';
 import PlatformSelector from './components/PlatformSelector';
 import UrlInput from './components/UrlInput';
 import QualitySelector from './components/QualitySelector';
 import Progress from './components/Progress';
 import AudioPlayer from './components/AudioPlayer';
 import DownloadButton from './components/DownloadButton';
+import BatchConverter from './components/BatchConverter';
 import ServerSettingsModal from './components/ServerSettingsModal';
 import { InstagramIcon, YouTubeIcon, FacebookIcon } from './components/BrandIcons';
 import { convertMedia, getJobStatus, getDownloadUrl, getVideoDownloadUrl, getFullscreenVideoDownloadUrl } from './api';
@@ -53,6 +54,7 @@ const PLATFORM_THEMES = {
 };
 
 export default function App() {
+  const [mode, setMode] = useState('single'); // 'single' | 'batch'
   const [platform, setPlatform] = useState('instagram');
   const [url, setUrl] = useState('');
   const [bitrate, setBitrate] = useState('192k');
@@ -211,7 +213,7 @@ export default function App() {
         </div>
 
         {/* Header */}
-        <header className="text-center mb-8 sm:mb-10">
+        <header className="text-center mb-6 sm:mb-8">
           <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white mb-3">
             {theme.name} <span className="text-slate-400 font-light">→</span>{' '}
             <span className={theme.titleGradient}>MP3 & Video</span>
@@ -221,15 +223,62 @@ export default function App() {
           </p>
         </header>
 
-        {/* Main Glass Card */}
-        <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-6">
-          <form onSubmit={handleStartConversion} className="space-y-6">
-            {/* Step 1: Select Platform */}
+        {/* Mode Switcher: Single URL vs Batch / CSV */}
+        <div className="flex p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800/90 backdrop-blur-md mb-6 shadow-lg">
+          <button
+            type="button"
+            onClick={() => setMode('single')}
+            className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              mode === 'single'
+                ? 'bg-slate-800 text-white shadow-md'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+            }`}
+          >
+            <Link2 className="w-4 h-4 text-pink-400" />
+            <span>Single URL</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMode('batch')}
+            className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              mode === 'batch'
+                ? 'bg-slate-800 text-white shadow-md'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4 text-pink-400" />
+            <span>Batch CSV / Bulk</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-pink-500/20 text-pink-400 text-[10px] font-extrabold tracking-wider">
+              ZIP
+            </span>
+          </button>
+        </div>
+
+        {/* Batch Mode Panel */}
+        {mode === 'batch' ? (
+          <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-6">
             <PlatformSelector
               selectedPlatform={platform}
               onSelectPlatform={handlePlatformChange}
-              disabled={isProcessing}
+              disabled={false}
             />
+            <BatchConverter
+              platform={platform}
+              theme={theme}
+              onPlatformChange={handlePlatformChange}
+            />
+          </div>
+        ) : (
+          /* Main Glass Card (Single Mode) */
+          <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-6">
+            <form onSubmit={handleStartConversion} className="space-y-6">
+              {/* Step 1: Select Platform */}
+              <PlatformSelector
+                selectedPlatform={platform}
+                onSelectPlatform={handlePlatformChange}
+                disabled={isProcessing}
+              />
 
             {/* Step 2: Media URL Input */}
             <UrlInput
@@ -306,6 +355,7 @@ export default function App() {
             </div>
           )}
         </div>
+        )}
 
         {/* Legal & Compliance Notice */}
         <aside className="mt-8 p-4 rounded-2xl bg-slate-900/40 border border-slate-800/80 text-xs text-slate-400 space-y-1.5 backdrop-blur-sm">

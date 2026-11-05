@@ -74,6 +74,9 @@ export default function UrlInput({
 
   const detected = detectPlatformFromUrl(url);
   const isMismatch = detected && detected !== platform;
+  const isInstagramAudioPage = Boolean(
+    url && (url.toLowerCase().includes('/reels/audio/') || url.toLowerCase().includes('/audio/'))
+  );
 
   const autoDetectAndPrompt = (newVal) => {
     const det = detectPlatformFromUrl(newVal);
@@ -143,6 +146,20 @@ export default function UrlInput({
           )}
         </div>
       </div>
+
+      {/* Instagram Audio Page Tip */}
+      {isInstagramAudioPage && (
+        <div className="p-3 rounded-xl bg-purple-950/50 border border-purple-500/40 flex items-start gap-2.5 text-xs text-purple-200 animate-in fade-in">
+          <span className="text-base shrink-0 mt-0.5">🎵</span>
+          <div className="space-y-1">
+            <strong className="text-purple-300 font-semibold block">Instagram Audio Track Page Detected</strong>
+            <p className="leading-relaxed text-purple-200/90">
+              Links formatted like <code className="bg-purple-900/60 px-1 py-0.5 rounded text-purple-200 font-mono">/reels/audio/...</code> are sound category pages. 
+              To convert this sound to MP3, simply copy the link of any Reel using this sound (e.g. <code className="bg-purple-900/60 px-1 py-0.5 rounded text-purple-200 font-mono">https://www.instagram.com/reel/SHORTCODE/</code>) and paste it here!
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Platform Mismatch Assistant Banner */}
       {isMismatch && onPlatformChange && (

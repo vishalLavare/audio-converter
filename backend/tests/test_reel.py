@@ -186,6 +186,46 @@ class TestReelEndpoints:
             assert "attachment; filename=\"instagram_reel_audio.mp3\"" in res.headers["content-disposition"]
             assert res.content == b"dummy mp3 data content"
 
+    def test_download_endpoint_unicode_filename(self, client, temp_test_dir):
+        """Verify downloading files with non-Latin-1 characters (e.g. Devanagari / Hindi) doesn't raise UnicodeEncodeError."""
+        test_job_id = str(uuid.uuid4())
+        jobs_db[test_job_id] = {
+            "metadata": {"filename": "वीडियो_गीत_song.mp3"}
+        }
+        with patch("app.routes.reel.cleanup_service.get_job_dir", return_value=temp_test_dir):
+            mp3_file = temp_test_dir / "output.mp3"
+            mp3_file.write_bytes(b"unicode mp3 content")
+
+            res = client.get(f"/api/reel/download/{test_job_id}")
+            assert res.status_code == 200
+            assert res.headers["content-type"] == "audio/mpeg"
+            cd = res.headers["content-disposition"]
+            # Must contain clean ASCII fallback
+            assert 'filename="song.mp3"' in cd
+            # Must contain UTF-8 encoded filename*
+            assert "filename*=utf-8''" in cd
+            # Header must be valid latin-1 encodable (HTTP standard)
+            cd.encode("latin-1")
+            assert res.content == b"unicode mp3 content"
+
+    def test_download_video_endpoint_unicode_filename(self, client, temp_test_dir):
+        """Verify downloading video with Unicode title doesn't fail."""
+        test_job_id = str(uuid.uuid4())
+        jobs_db[test_job_id] = {
+            "video_metadata": {"filename": "नया_वीडियो.mp4"}
+        }
+        with patch("app.routes.reel.cleanup_service.get_job_dir", return_value=temp_test_dir):
+            video_file = temp_test_dir / "video.mp4"
+            video_file.write_bytes(b"unicode video content")
+
+            res = client.get(f"/api/reel/download-video/{test_job_id}")
+            assert res.status_code == 200
+            assert res.headers["content-type"] == "video/mp4"
+            cd = res.headers["content-disposition"]
+            assert 'filename="video.mp4"' in cd
+            assert "filename*=utf-8''" in cd
+            cd.encode("latin-1")
+
     def test_download_endpoint_not_found(self, client):
         random_uuid = str(uuid.uuid4())
         res = client.get(f"/api/reel/download/{random_uuid}")
@@ -259,6 +299,33 @@ class TestServices:
                 with pytest.raises(ConversionTimeoutError) as exc:
                     svc.extract_audio(dummy_video, temp_test_dir / "output.mp3")
                 assert "Processing timed out" in str(exc.value)
+
+    def test_detect_and_crop_skips_landscape_video(self, temp_test_dir):
+        svc = FFmpegService()
+        dummy_video = temp_test_dir / "landscape.mp4"
+        dummy_video.write_bytes(b"dummy")
+        out_video = temp_test_dir / "out.mp4"
+
+        with patch.object(svc, "_probe_duration", return_value=60.0):
+            with patch("subprocess.run") as mock_run:
+                mock_run.return_value = MagicMock(
+                    returncode=0,
+                    stderr="crop=1920:800:0:48 Stream #0:0: Video: h264 1920x1080"
+                )
+                res = svc.detect_and_crop_black_bars(dummy_video, out_video)
+                # Should skip because orig_h (1080) <= orig_w (1920)
+                assert res is None
+
+    def test_detect_and_crop_skips_long_video(self, temp_test_dir):
+        svc = FFmpegService()
+        dummy_video = temp_test_dir / "long.mp4"
+        dummy_video.write_bytes(b"dummy")
+        out_video = temp_test_dir / "out.mp4"
+
+        # Duration > 180 seconds should immediately return None
+        with patch.object(svc, "_probe_duration", return_value=300.0):
+            res = svc.detect_and_crop_black_bars(dummy_video, out_video)
+            assert res is None
 
 
 # 5. Multi-Platform Support Tests (YouTube, Facebook, Instagram)

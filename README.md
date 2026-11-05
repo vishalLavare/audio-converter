@@ -58,6 +58,14 @@ This application is strictly designed for **public media URLs** and content that
 - **Selectable Bitrates**: Supports `128 kbps`, `192 kbps` (recommended default), `256 kbps`, and `320 kbps`.
 - **In-Browser Audio Player**: Preview the converted MP3 directly in the browser with interactive seekbar, play/pause controls, and volume adjustments.
 
+### 📦 Batch CSV Conversion & One-Click ZIP Download
+- **CSV & TXT File Upload**: Drag-and-drop or select any `.csv` or `.txt` file containing multiple Instagram, YouTube, or Facebook links.
+- **Smart URL Parser**: Automatically detects `url` column headers, extracts links, strips quotes, and removes duplicates.
+- **Sequential Queue Runner**: Converts items one-by-one with real-time percentage progress, pause/resume, and retry controls.
+- **Download All as ZIP (.zip)**: One-click JSZip compression bundles all completed audio files into a single `.zip` file archive.
+- **Auto-Download Option**: Check the auto-download toggle to automatically trigger downloads to your browser as each audio finishes.
+- **CLI Script**: Includes `batch_downloader.py` for terminal automation (`python batch_downloader.py urls.csv`).
+
 ### 🎥 Multi-Format Video Downloads
 - **Original MP4 Video**: Download the original high-resolution MP4 video file.
 - **Smart 16:9 Full-Screen Video (No Black Bars)**: Automatically detects when a video has letterboxing (e.g. horizontal video embedded inside a 9:16 vertical reel) and dynamically crops black bars to render a widescreen 1080p MP4.

@@ -78,9 +78,14 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-export const convertMedia = async (url, bitrate = '192k', platform = 'auto') => {
+export const convertMedia = async (url, bitrate = '192k', platform = 'auto', audioOnly = false) => {
   try {
-    const response = await api.post('/reel/convert', { url, bitrate, platform });
+    const response = await api.post('/reel/convert', { 
+      url, 
+      bitrate, 
+      platform,
+      audio_only: Boolean(audioOnly)
+    });
     return response.data;
   } catch (error) {
     if (error.response && error.response.data && error.response.data.error) {
@@ -90,8 +95,8 @@ export const convertMedia = async (url, bitrate = '192k', platform = 'auto') => 
   }
 };
 
-export const convertReel = async (url, bitrate = '192k', platform = 'instagram') => {
-  return convertMedia(url, bitrate, platform);
+export const convertReel = async (url, bitrate = '192k', platform = 'instagram', audioOnly = false) => {
+  return convertMedia(url, bitrate, platform, audioOnly);
 };
 
 export const getJobStatus = async (jobId) => {

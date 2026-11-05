@@ -34,6 +34,10 @@ class ConvertRequest(BaseModel):
         description="Audio bitrate. Supported values: 128k, 192k, 256k, 320k",
         examples=["192k"]
     )
+    audio_only: Optional[bool] = Field(
+        default=False,
+        description="Whether to download only audio stream (optimized for batch audio conversion)"
+    )
 
     @field_validator("platform")
     @classmethod

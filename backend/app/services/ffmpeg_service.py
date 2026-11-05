@@ -314,6 +314,12 @@ class FFmpegService:
         if not input_video.exists():
             return None
 
+        # Letterbox auto-crop is specifically intended for short vertical clips (reels/shorts <= 180s)
+        # Avoid expensive full video re-encoding on longer videos
+        duration_sec = self._probe_duration(input_video)
+        if duration_sec and duration_sec > 180:
+            return None
+
         ffmpeg = self.get_ffmpeg_binary()
         
         cmd = [
@@ -338,6 +344,11 @@ class FFmpegService:
                 return None
             
             orig_w, orig_h = int(dim_match.group(1)), int(dim_match.group(2))
+            # Auto-crop to 16:9 widescreen is only applicable for vertical videos (orig_h > orig_w)
+            # that contain horizontal letterboxed content
+            if orig_h <= orig_w:
+                return None
+
             is_heavy_letterbox = (h <= 0.85 * orig_h) or (w <= 0.85 * orig_w)
             
             if not is_heavy_letterbox:
@@ -358,8 +369,9 @@ class FFmpegService:
                 "-i", str(input_video),
                 "-vf", crop_filter,
                 "-c:v", "libx264",
-                "-preset", "fast",
-                "-crf", "22",
+                "-preset", "veryfast",
+                "-crf", "23",
+                "-threads", "0",
                 "-c:a", "copy",
                 str(output_video)
             ]
@@ -377,6 +389,11 @@ class FFmpegService:
                 }
         except Exception as e:
             logger.warning(f"Error during auto-crop detection: {e}")
+            if output_video.exists():
+                try:
+                    output_video.unlink()
+                except Exception:
+                    pass
             
         return None
 

@@ -24,7 +24,8 @@ class MediaService:
         self,
         normalized_url: str,
         output_dir: Path,
-        platform: str = "auto"
+        platform: str = "auto",
+        audio_only: bool = False
     ) -> Tuple[Path, Dict]:
         """
         Downloads publicly accessible media from Instagram, YouTube, or Facebook
@@ -35,7 +36,7 @@ class MediaService:
         """
         try:
             return await asyncio.wait_for(
-                asyncio.to_thread(self._download_media_sync, normalized_url, output_dir, platform),
+                asyncio.to_thread(self._download_media_sync, normalized_url, output_dir, platform, audio_only),
                 timeout=float(settings.DOWNLOAD_TIMEOUT_SECONDS)
             )
         except asyncio.TimeoutError:
@@ -49,7 +50,13 @@ class MediaService:
         file_path, _ = await self.retrieve_public_media(normalized_url, output_dir, platform="instagram")
         return file_path
 
-    def _download_media_sync(self, normalized_url: str, output_dir: Path, platform: str = "auto") -> Tuple[Path, Dict]:
+    def _download_media_sync(
+        self,
+        normalized_url: str,
+        output_dir: Path,
+        platform: str = "auto",
+        audio_only: bool = False
+    ) -> Tuple[Path, Dict]:
         output_template = str(output_dir / "input.%(ext)s")
         max_bytes = settings.MAX_DOWNLOAD_SIZE_MB * 1024 * 1024
 
@@ -65,10 +72,15 @@ class MediaService:
         except Exception:
             pass
 
+        format_selector = (
+            "bestaudio/best[acodec!=none]/best"
+            if audio_only
+            else "bestvideo[height<=1080]+bestaudio/best[height<=1080][acodec!=none]/best[acodec!=none]/bestaudio/bestvideo+bestaudio/best"
+        )
+
         ydl_opts = {
             "outtmpl": output_template,
-            "format": "bestvideo[height<=1080]+bestaudio/best[height<=1080][acodec!=none]/best[acodec!=none]/bestaudio/bestvideo+bestaudio/best",
-            "merge_output_format": "mp4",
+            "format": format_selector,
             "max_filesize": max_bytes,
             "socket_timeout": 30,
             "quiet": True,
@@ -80,6 +92,9 @@ class MediaService:
                 "Accept-Language": "en-US,en;q=0.9",
             },
         }
+
+        if not audio_only:
+            ydl_opts["merge_output_format"] = "mp4"
 
         # Provide direct ffmpeg binary location to yt-dlp
         if ffmpeg_bin:
@@ -179,29 +194,34 @@ class MediaService:
         if not candidates:
             raise MediaRetrievalError("Unable to retrieve the publicly accessible media.")
 
-        merged_mp4 = output_dir / "input.mp4"
-        if merged_mp4.exists() and merged_mp4.stat().st_size > 0:
-            downloaded_file = merged_mp4
+        if audio_only:
+            # Sort candidate audio files by size (largest first) and select primary
+            candidates.sort(key=lambda f: f.stat().st_size, reverse=True)
+            downloaded_file = candidates[0]
         else:
-            # Fallback: if separate video and audio streams downloaded without automatic merging
-            v_files = [f for f in candidates if any(k in f.name for k in ["v.", ".v", "video"])]
-            a_files = [f for f in candidates if any(k in f.name for k in ["a.", ".a", "audio", "m4a", "webm", "opus"])]
-            if v_files and a_files and ffmpeg_bin:
-                try:
-                    logger.info("Merging downloaded split video and audio streams via FFmpeg...")
-                    subprocess.run(
-                        [ffmpeg_bin, "-y", "-i", str(v_files[0]), "-i", str(a_files[0]), "-c:v", "copy", "-c:a", "aac", str(merged_mp4)],
-                        capture_output=True,
-                        timeout=60,
-                        check=True
-                    )
-                    downloaded_file = merged_mp4 if (merged_mp4.exists() and merged_mp4.stat().st_size > 0) else candidates[0]
-                except Exception as merge_err:
-                    logger.warning(f"Fallback merge failed: {merge_err}")
-                    downloaded_file = candidates[0]
+            merged_mp4 = output_dir / "input.mp4"
+            if merged_mp4.exists() and merged_mp4.stat().st_size > 0:
+                downloaded_file = merged_mp4
             else:
-                candidates.sort(key=lambda f: (1 if f.suffix.lower() == ".mp4" else 0, f.stat().st_size), reverse=True)
-                downloaded_file = candidates[0]
+                # Fallback: if separate video and audio streams downloaded without automatic merging
+                v_files = [f for f in candidates if any(k in f.name for k in ["v.", ".v", "video"])]
+                a_files = [f for f in candidates if any(k in f.name for k in ["a.", ".a", "audio", "m4a", "webm", "opus"])]
+                if v_files and a_files and ffmpeg_bin:
+                    try:
+                        logger.info("Merging downloaded split video and audio streams via FFmpeg...")
+                        subprocess.run(
+                            [ffmpeg_bin, "-y", "-i", str(v_files[0]), "-i", str(a_files[0]), "-c:v", "copy", "-c:a", "aac", str(merged_mp4)],
+                            capture_output=True,
+                            timeout=60,
+                            check=True
+                        )
+                        downloaded_file = merged_mp4 if (merged_mp4.exists() and merged_mp4.stat().st_size > 0) else candidates[0]
+                    except Exception as merge_err:
+                        logger.warning(f"Fallback merge failed: {merge_err}")
+                        downloaded_file = candidates[0]
+                else:
+                    candidates.sort(key=lambda f: (1 if f.suffix.lower() == ".mp4" else 0, f.stat().st_size), reverse=True)
+                    downloaded_file = candidates[0]
 
         if downloaded_file.stat().st_size == 0:
             raise MediaRetrievalError("Downloaded media was empty.")

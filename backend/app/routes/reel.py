@@ -1,8 +1,10 @@
 import asyncio
 import logging
+import re
 import uuid
 from typing import Dict, Optional
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
@@ -36,11 +38,17 @@ router = APIRouter(prefix="/api/reel", tags=["Media Converter"])
 jobs_db: Dict[str, dict] = {}
 
 
-async def process_conversion_task(job_id: str, normalized_url: str, bitrate: str, platform: str = "instagram"):
+async def process_conversion_task(
+    job_id: str,
+    normalized_url: str,
+    bitrate: str,
+    platform: str = "instagram",
+    audio_only: bool = False
+):
     """
     Background worker that runs the conversion pipeline:
     1. Validating URL (15%)
-    2. Getting public media & Downloading video (35% -> 50%)
+    2. Getting public media & Downloading video/audio (35% -> 50%)
     3. Extracting audio (75%)
     4. Converting to MP3 (90%)
     5. Completed (100%)
@@ -63,21 +71,28 @@ async def process_conversion_task(job_id: str, normalized_url: str, bitrate: str
         await asyncio.sleep(0.4)
 
         jobs_db[job_id]["progress"] = 50
-        jobs_db[job_id]["current_step"] = f"Downloading {platform_name} video stream..."
+        jobs_db[job_id]["current_step"] = (
+            f"Downloading {platform_name} audio stream..."
+            if audio_only
+            else f"Downloading {platform_name} video stream..."
+        )
 
         # Compliantly retrieve public media
-        video_path, info_dict = await media_service.retrieve_public_media(normalized_url, job_dir, platform=platform)
+        media_path, info_dict = await media_service.retrieve_public_media(
+            normalized_url, job_dir, platform=platform, audio_only=audio_only
+        )
 
-        # Standardize video file as video.mp4 in job_dir
-        canonical_video = job_dir / "video.mp4"
-        if video_path != canonical_video and video_path.exists():
-            try:
-                if canonical_video.exists():
-                    canonical_video.unlink()
-                video_path.rename(canonical_video)
-                video_path = canonical_video
-            except Exception:
-                pass
+        if not audio_only:
+            # Standardize video file as video.mp4 in job_dir
+            canonical_video = job_dir / "video.mp4"
+            if media_path != canonical_video and media_path.exists():
+                try:
+                    if canonical_video.exists():
+                        canonical_video.unlink()
+                    media_path.rename(canonical_video)
+                    media_path = canonical_video
+                except Exception:
+                    pass
 
         # Calculate sanitized title for clean file downloads
         raw_title = info_dict.get("title") if info_dict else None
@@ -111,7 +126,7 @@ async def process_conversion_task(job_id: str, normalized_url: str, bitrate: str
         # Run FFmpeg conversion in threadpool
         metadata = await asyncio.to_thread(
             ffmpeg_service.extract_audio,
-            video_path,
+            media_path,
             output_mp3,
             bitrate,
             audio_filename,
@@ -119,35 +134,39 @@ async def process_conversion_task(job_id: str, normalized_url: str, bitrate: str
             platform
         )
 
-        # Retain video file for user video download and gather video metadata
-        video_size_bytes = video_path.stat().st_size if video_path.exists() else 0
-        video_metadata = {
-            "filename": video_filename,
-            "title": raw_title,
-            "platform": platform,
-            "file_size": ffmpeg_service._format_size(video_size_bytes),
-            "file_size_bytes": video_size_bytes
-        }
+        if not audio_only:
+            # Retain video file for user video download and gather video metadata
+            video_size_bytes = media_path.stat().st_size if media_path.exists() else 0
+            video_metadata = {
+                "filename": video_filename,
+                "title": raw_title,
+                "platform": platform,
+                "file_size": ffmpeg_service._format_size(video_size_bytes),
+                "file_size_bytes": video_size_bytes
+            }
 
-        # Check for letterboxing and generate full-screen (16:9) video if applicable
-        fullscreen_video = job_dir / "video_fullscreen.mp4"
-        fs_filename = f"{clean_title} (Full Screen).mp4" if clean_title else f"{platform}_video_fullscreen.mp4"
-        fullscreen_meta = await asyncio.to_thread(
-            ffmpeg_service.detect_and_crop_black_bars,
-            video_path,
-            fullscreen_video,
-            fs_filename,
-            raw_title,
-            platform
-        )
+            # Check for letterboxing and generate full-screen (16:9) video if applicable
+            fullscreen_video = job_dir / "video_fullscreen.mp4"
+            fs_filename = f"{clean_title} (Full Screen).mp4" if clean_title else f"{platform}_video_fullscreen.mp4"
+            fullscreen_meta = await asyncio.to_thread(
+                ffmpeg_service.detect_and_crop_black_bars,
+                media_path,
+                fullscreen_video,
+                fs_filename,
+                raw_title,
+                platform
+            )
+        else:
+            video_metadata = None
+            fullscreen_meta = None
 
         # Step 6: Completed
         jobs_db[job_id]["status"] = JobStatusEnum.COMPLETED
         jobs_db[job_id]["progress"] = 100
         jobs_db[job_id]["current_step"] = f"{platform_name} media processed successfully."
         jobs_db[job_id]["download_url"] = f"/api/reel/download/{job_id}"
-        jobs_db[job_id]["video_download_url"] = f"/api/reel/download-video/{job_id}"
-        if fullscreen_meta:
+        jobs_db[job_id]["video_download_url"] = f"/api/reel/download-video/{job_id}" if not audio_only else None
+        if not audio_only and fullscreen_meta:
             jobs_db[job_id]["fullscreen_download_url"] = f"/api/reel/download-video-fullscreen/{job_id}"
             jobs_db[job_id]["fullscreen_metadata"] = fullscreen_meta
         else:
@@ -156,7 +175,7 @@ async def process_conversion_task(job_id: str, normalized_url: str, bitrate: str
         jobs_db[job_id]["metadata"] = metadata
         jobs_db[job_id]["video_metadata"] = video_metadata
         jobs_db[job_id]["error"] = None
-        logger.info(f"Job {job_id} ({platform}) completed successfully.")
+        logger.info(f"Job {job_id} ({platform}, audio_only={audio_only}) completed successfully.")
 
     except MediaRetrievalError as me:
         logger.warning(f"Media retrieval error for job {job_id}: {me.message}")
@@ -232,11 +251,19 @@ async def convert_reel(
         "video_metadata": None,
         "error": None,
         "url": normalized_url,
-        "bitrate": bitrate
+        "bitrate": bitrate,
+        "audio_only": bool(payload.audio_only)
     }
 
     # Queue background processing
-    background_tasks.add_task(process_conversion_task, job_id, normalized_url, bitrate, detected_platform)
+    background_tasks.add_task(
+        process_conversion_task,
+        job_id,
+        normalized_url,
+        bitrate,
+        detected_platform,
+        bool(payload.audio_only)
+    )
 
     return ConvertResponse(job_id=job_id, status="processing")
 
@@ -285,6 +312,34 @@ async def get_job_status(job_id: str):
     )
 
 
+def make_content_disposition_header(filename: str, default_fallback: str = "media") -> str:
+    """
+    Constructs an RFC 6266 / RFC 5987 compliant Content-Disposition header.
+    Features:
+    - Pure ASCII fallback `filename="..."` (safe for older clients and latin-1 HTTP headers)
+    - UTF-8 percent-encoded `filename*=utf-8''...` (preserves full Unicode titles in modern browsers)
+    - Guarantees no characters outside ASCII (0-127), preventing UnicodeEncodeError in Starlette/uvicorn.
+    """
+    path_obj = Path(filename)
+    ext = path_obj.suffix
+    stem = path_obj.stem
+
+    # Build ASCII-only fallback filename
+    ascii_stem = "".join(c for c in stem if c.isascii() and (c.isalnum() or c in (" ", "-", "_")))
+    # Normalize consecutive separators and strip leading/trailing separators
+    ascii_stem = re.sub(r'[-_\s]+', '_', ascii_stem).strip('_- ')
+    if not ascii_stem:
+        ascii_stem = default_fallback
+    # Sanitize quotes and control chars
+    ascii_stem = re.sub(r'["\r\n\\]', '', ascii_stem)
+    ascii_fallback = f"{ascii_stem}{ext}"
+
+    # UTF-8 percent-encoded filename for full Unicode support
+    encoded_filename = quote(filename, encoding="utf-8")
+
+    return f'attachment; filename="{ascii_fallback}"; filename*=utf-8\'\'{encoded_filename}'
+
+
 @router.get(
     "/download-video/{job_id}",
     summary="Download original Reel MP4 video",
@@ -315,12 +370,14 @@ async def download_video(job_id: str):
     if job and job.get("video_metadata") and job["video_metadata"].get("filename"):
         filename = job["video_metadata"]["filename"]
 
+    cd_header = make_content_disposition_header(filename, default_fallback="video")
+
     return FileResponse(
         path=str(video_file),
         media_type="video/mp4",
         filename=filename,
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": cd_header,
             "Cache-Control": "no-cache, no-store, must-revalidate"
         }
     )
@@ -352,12 +409,14 @@ async def download_video_fullscreen(job_id: str):
     if job and job.get("fullscreen_metadata") and job["fullscreen_metadata"].get("filename"):
         filename = job["fullscreen_metadata"]["filename"]
 
+    cd_header = make_content_disposition_header(filename, default_fallback="video_fullscreen")
+
     return FileResponse(
         path=str(video_file),
         media_type="video/mp4",
         filename=filename,
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": cd_header,
             "Cache-Control": "no-cache, no-store, must-revalidate"
         }
     )
@@ -389,12 +448,14 @@ async def download_mp3(job_id: str):
     if job and job.get("metadata") and job["metadata"].get("filename"):
         filename = job["metadata"]["filename"]
 
+    cd_header = make_content_disposition_header(filename, default_fallback="audio")
+
     return FileResponse(
         path=str(mp3_file),
         media_type="audio/mpeg",
         filename=filename,
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": cd_header,
             "Cache-Control": "no-cache, no-store, must-revalidate"
         }
     )

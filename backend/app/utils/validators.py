@@ -15,15 +15,21 @@ ALLOWED_ALL_DOMAINS = ALLOWED_INSTAGRAM_DOMAINS | ALLOWED_YOUTUBE_DOMAINS | ALLO
 # Legacy alias for backward compatibility
 ALLOWED_DOMAINS = ALLOWED_INSTAGRAM_DOMAINS
 
-# Regex pattern for Instagram Reel shortcode (handles /reel/CODE/ or /reels/CODE/)
-REEL_URL_REGEX = re.compile(
-    r"^https?:\/\/(?:www\.|m\.)?instagram\.com\/reels?\/([A-Za-z0-9_-]+)",
+# Regex pattern for Instagram Audio Track pages (e.g. /reels/audio/472822364162534/ or /audio/472822364162534/)
+INSTAGRAM_AUDIO_REGEX = re.compile(
+    r"^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:reels?\/)?audio\/([0-9]+)",
     re.IGNORECASE
 )
 
-# Regex pattern for general Instagram posts/videos
+# Regex pattern for Instagram Reel shortcode (handles /reel/CODE/ or /reels/CODE/)
+REEL_URL_REGEX = re.compile(
+    r"^https?:\/\/(?:www\.|m\.)?instagram\.com\/reels?\/(?!audio\/)([A-Za-z0-9_-]+)",
+    re.IGNORECASE
+)
+
+# Regex pattern for general Instagram posts/videos (excluding audio cluster pages)
 INSTAGRAM_POST_REGEX = re.compile(
-    r"^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:reels?|p|tv)\/([A-Za-z0-9_-]+)",
+    r"^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:reels?|p|tv)\/(?!audio\/)([A-Za-z0-9_-]+)",
     re.IGNORECASE
 )
 
@@ -199,6 +205,15 @@ def validate_and_normalize_url(url: str, selected_platform: Optional[str] = "ins
 
     # 1. Instagram Validation
     if detected == "instagram":
+        audio_match = INSTAGRAM_AUDIO_REGEX.match(url)
+        if audio_match:
+            audio_id = audio_match.group(1)
+            raise ValidationError(
+                f"You entered an Instagram Audio Track page (/reels/audio/{audio_id}/). "
+                "Instagram requires an individual Reel link to extract audio. "
+                "Please copy and paste the link of any public Reel that uses this audio (e.g. https://www.instagram.com/reel/SHORTCODE/)."
+            )
+
         match = INSTAGRAM_POST_REGEX.match(url)
         if not match:
             raise ValidationError(
