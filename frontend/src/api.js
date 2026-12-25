@@ -123,4 +123,13 @@ export const getFullscreenVideoDownloadUrl = (jobId) => {
   return `${getBaseUrl()}/reel/download-video-fullscreen/${jobId}`;
 };
 
+export const getItemDownloadUrl = (jobId, itemIndex, inline = false) => {
+  const query = inline ? '?inline=true' : '';
+  return `${getBaseUrl()}/reel/download-item/${jobId}/${itemIndex}${query}`;
+};
+
+export const getZipDownloadUrl = (jobId) => {
+  return `${getBaseUrl()}/reel/download-zip/${jobId}`;
+};
+
 export default api;

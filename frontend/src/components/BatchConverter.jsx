@@ -21,7 +21,7 @@ import {
   ChevronUp
 } from 'lucide-react';
 import JSZip from 'jszip';
-import { convertMedia, getJobStatus, getDownloadUrl } from '../api';
+import { convertMedia, getJobStatus, getDownloadUrl, getZipDownloadUrl, getItemDownloadUrl } from '../api';
 import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 
@@ -215,9 +215,26 @@ export default function BatchConverter({
 
           if (data.status === 'completed') {
             clearInterval(pollInterval);
-            const dlUrl = data.download_url ? getDownloadUrl(jobId) : null;
+            let dlUrl = data.download_url ? getDownloadUrl(jobId) : null;
+            let resolvedMeta = data.metadata;
+            if (!dlUrl && data.zip_download_url) {
+              dlUrl = getZipDownloadUrl(jobId);
+              resolvedMeta = {
+                filename: data.post_metadata?.zip_filename || 'instagram_post.zip',
+                file_size: data.post_metadata?.total_size || 'ZIP',
+                duration: `${data.post_metadata?.item_count || data.media_items?.length || 0} items`,
+              };
+            } else if (!dlUrl && data.media_items?.length > 0) {
+              const first = data.media_items[0];
+              dlUrl = getItemDownloadUrl(jobId, first.index, false);
+              resolvedMeta = {
+                filename: first.filename,
+                file_size: first.file_size || '',
+                duration: first.media_type === 'video' ? (first.duration || 'Video') : 'Photo',
+              };
+            }
             resolve({
-              metadata: data.metadata,
+              metadata: resolvedMeta,
               downloadUrl: dlUrl,
               jobId
             });

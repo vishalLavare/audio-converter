@@ -431,3 +431,178 @@ class TestMultiPlatformSupport:
                 )
             assert "photos/images without a video or audio stream" in exc_info.value.message
 
+
+# 6. Instagram Post & Carousel (Multi-Item) Support Tests
+class TestInstagramPostAndCarousel:
+    def test_pick_best_thumbnail_prefers_unscaled_uncropped(self):
+        from app.services.media_service import _pick_best_thumbnail
+        thumbs = [
+            {"url": "https://scontent.example/a.jpg?stp=c0.365.941.941a_dst-jpg_e35_s150x150_tt6"},
+            {"url": "https://scontent.example/a.jpg?stp=dst-jpg_e35_p720x720_tt6"},
+            {"url": "https://scontent.example/a.jpg?stp=dst-jpg_e35_tt6"},
+            {"url": "https://scontent.example/a.jpg?stp=dst-jpg_e35_p480x480_tt6"},
+        ]
+        best = _pick_best_thumbnail(thumbs)
+        assert best is not None
+        assert best["url"] == "https://scontent.example/a.jpg?stp=dst-jpg_e35_tt6"
+
+    def test_pick_best_thumbnail_prefers_largest_dimensions(self):
+        from app.services.media_service import _pick_best_thumbnail
+        thumbs = [
+            {"url": "https://scontent.example/small.jpg", "width": 320, "height": 320},
+            {"url": "https://scontent.example/large.jpg", "width": 1080, "height": 1350},
+            {"url": "https://scontent.example/med.jpg", "width": 640, "height": 800},
+        ]
+        best = _pick_best_thumbnail(thumbs)
+        assert best["url"] == "https://scontent.example/large.jpg"
+
+    def test_inspect_instagram_post_classifies_carousel(self):
+        from app.services.media_service import media_service
+        mock_info = {
+            "_type": "playlist",
+            "id": "DhTenv5CYhD",
+            "title": "Post by creator",
+            "entries": [
+                {"id": "item1", "formats": [], "thumbnails": [{"url": "https://cdn.example/1.jpg?stp=dst-jpg_e35_tt6"}]},
+                {"id": "item2", "formats": [{"url": "https://cdn.example/2.mp4", "ext": "mp4"}], "thumbnails": []},
+            ],
+        }
+        with patch("yt_dlp.YoutubeDL") as mock_ydl_cls:
+            mock_ydl = MagicMock()
+            mock_ydl.extract_info.return_value = mock_info
+            mock_ydl_cls.return_value.__enter__.return_value = mock_ydl
+
+            res = media_service._inspect_instagram_post_sync("https://www.instagram.com/p/DhTenv5CYhD/")
+            assert res["kind"] == "carousel"
+            assert len(res["entries"]) == 2
+
+    def test_inspect_instagram_post_classifies_single_image(self):
+        from app.services.media_service import media_service
+        mock_info = {
+            "id": "ABC123",
+            "title": "Post by creator",
+            "formats": [],
+            "thumbnails": [{"url": "https://cdn.example/only.jpg?stp=dst-jpg_e35_tt6"}],
+        }
+        with patch("yt_dlp.YoutubeDL") as mock_ydl_cls:
+            mock_ydl = MagicMock()
+            mock_ydl.extract_info.return_value = mock_info
+            mock_ydl_cls.return_value.__enter__.return_value = mock_ydl
+
+            res = media_service._inspect_instagram_post_sync("https://www.instagram.com/p/ABC123/")
+            assert res["kind"] == "single_image"
+            assert len(res["entries"]) == 1
+
+    def test_download_instagram_post_items_creates_zip(self, temp_test_dir):
+        import zipfile
+        from app.services.media_service import media_service
+
+        job_id = str(uuid.uuid4())
+        info = {
+            "id": "DhTenv5CYhD",
+            "title": "Post by tester",
+            "channel": "tester",
+            "description": "Nice photos",
+        }
+        entries = [
+            {"id": "img1", "formats": [], "thumbnails": [{"url": "https://cdn.example/1.jpg?stp=dst-jpg_e35_tt6"}]},
+            {"id": "img2", "formats": [], "thumbnails": [{"url": "https://cdn.example/2.jpg?stp=dst-jpg_e35_tt6"}]},
+        ]
+
+        def fake_download_img(client, image_url, headers, dest_stem, max_bytes):
+            p = dest_stem.with_suffix(".jpg")
+            data = b"\xff\xd8\xff\xe0dummyjpegdata"
+            p.write_bytes(data)
+            return p, "image/jpeg", len(data)
+
+        with patch.object(media_service, "_download_image_sync", side_effect=fake_download_img):
+            items, meta, zip_path = media_service._download_instagram_post_items_sync(
+                info=info,
+                entries=entries,
+                output_dir=temp_test_dir,
+                job_id=job_id
+            )
+
+        assert len(items) == 2
+        assert meta["item_count"] == 2
+        assert meta["image_count"] == 2
+        assert meta["video_count"] == 0
+        assert meta["zip_filename"] == "instagram_tester_post.zip"
+        assert zip_path is not None and zip_path.exists()
+
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = zf.namelist()
+            assert "instagram_tester_01.jpg" in names
+            assert "instagram_tester_02.jpg" in names
+
+    def test_download_item_and_zip_endpoints(self, client, temp_test_dir):
+        import zipfile
+        test_job_id = str(uuid.uuid4())
+        items_dir = temp_test_dir / "items"
+        items_dir.mkdir(parents=True)
+        img_file = items_dir / "item_01.jpg"
+        img_file.write_bytes(b"fake-jpg-bytes")
+        zip_file = temp_test_dir / "post_media.zip"
+        with zipfile.ZipFile(zip_file, "w") as zf:
+            zf.writestr("instagram_tester_01.jpg", b"fake-jpg-bytes")
+
+        jobs_db[test_job_id] = {
+            "job_id": test_job_id,
+            "platform": "instagram",
+            "media_kind": "carousel",
+            "status": "completed",
+            "progress": 100,
+            "current_step": "Done",
+            "zip_download_url": f"/api/reel/download-zip/{test_job_id}",
+            "post_metadata": {
+                "title": "Post by tester",
+                "platform": "instagram",
+                "item_count": 1,
+                "image_count": 1,
+                "video_count": 0,
+                "zip_filename": "instagram_tester_post.zip",
+                "total_size": "14 B",
+                "total_size_bytes": 14,
+            },
+            "media_items": [
+                {
+                    "index": 1,
+                    "media_type": "image",
+                    "filename": "instagram_tester_01.jpg",
+                    "download_url": f"/api/reel/download-item/{test_job_id}/1",
+                    "content_type": "image/jpeg",
+                    "file_size": "14 B",
+                    "file_size_bytes": 14,
+                }
+            ],
+            "error": None,
+        }
+
+        status_res = client.get(f"/api/reel/status/{test_job_id}")
+        assert status_res.status_code == 200
+        status_data = status_res.json()
+        assert status_data["media_kind"] == "carousel"
+        assert len(status_data["media_items"]) == 1
+        assert status_data["zip_download_url"] == f"/api/reel/download-zip/{test_job_id}"
+
+        with patch("app.routes.reel.cleanup_service.get_job_dir", return_value=temp_test_dir):
+            dl_res = client.get(f"/api/reel/download-item/{test_job_id}/1")
+            assert dl_res.status_code == 200
+            assert dl_res.headers["content-type"] == "image/jpeg"
+            assert 'filename="instagram_tester_01.jpg"' in dl_res.headers["content-disposition"]
+            assert dl_res.content == b"fake-jpg-bytes"
+
+            inline_res = client.get(f"/api/reel/download-item/{test_job_id}/1?inline=true")
+            assert inline_res.status_code == 200
+            assert inline_res.headers["content-disposition"] == "inline"
+
+            zip_res = client.get(f"/api/reel/download-zip/{test_job_id}")
+            assert zip_res.status_code == 200
+            assert zip_res.headers["content-type"] == "application/zip"
+            assert 'filename="instagram_tester_post.zip"' in zip_res.headers["content-disposition"]
+
+            bad_idx = client.get(f"/api/reel/download-item/{test_job_id}/0")
+            assert bad_idx.status_code == 400
+            missing_item = client.get(f"/api/reel/download-item/{test_job_id}/9")
+            assert missing_item.status_code == 404
+

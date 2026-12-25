@@ -6,10 +6,18 @@ import QualitySelector from './components/QualitySelector';
 import Progress from './components/Progress';
 import AudioPlayer from './components/AudioPlayer';
 import DownloadButton from './components/DownloadButton';
+import PostGallery from './components/PostGallery';
 import BatchConverter from './components/BatchConverter';
 import ServerSettingsModal from './components/ServerSettingsModal';
 import { InstagramIcon, YouTubeIcon, FacebookIcon } from './components/BrandIcons';
-import { convertMedia, getJobStatus, getDownloadUrl, getVideoDownloadUrl, getFullscreenVideoDownloadUrl } from './api';
+import {
+  convertMedia,
+  getJobStatus,
+  getDownloadUrl,
+  getVideoDownloadUrl,
+  getFullscreenVideoDownloadUrl,
+  getZipDownloadUrl,
+} from './api';
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
@@ -70,6 +78,10 @@ export default function App() {
   const [videoDownloadUrl, setVideoDownloadUrl] = useState(null);
   const [fullscreenMetadata, setFullscreenMetadata] = useState(null);
   const [fullscreenDownloadUrl, setFullscreenDownloadUrl] = useState(null);
+  const [mediaKind, setMediaKind] = useState('video');
+  const [postMetadata, setPostMetadata] = useState(null);
+  const [mediaItems, setMediaItems] = useState(null);
+  const [zipDownloadUrl, setZipDownloadUrl] = useState(null);
   const [isServerModalOpen, setIsServerModalOpen] = useState(false);
 
   const pollIntervalRef = useRef(null);
@@ -107,12 +119,16 @@ export default function App() {
         setCurrentStep(data.current_step || '');
 
         if (data.status === 'completed') {
+          setMediaKind(data.media_kind || 'video');
           setMetadata(data.metadata);
           setVideoMetadata(data.video_metadata);
           setFullscreenMetadata(data.fullscreen_metadata);
+          setPostMetadata(data.post_metadata || null);
+          setMediaItems(data.media_items || null);
           setDownloadUrl(data.download_url ? getDownloadUrl(jobId) : null);
           setVideoDownloadUrl(data.video_download_url ? getVideoDownloadUrl(jobId) : null);
           setFullscreenDownloadUrl(data.fullscreen_download_url ? getFullscreenVideoDownloadUrl(jobId) : null);
+          setZipDownloadUrl(data.zip_download_url ? getZipDownloadUrl(jobId) : null);
           setIsProcessing(false);
           if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
         } else if (data.status === 'failed') {
@@ -152,6 +168,12 @@ export default function App() {
     setDownloadUrl(null);
     setVideoMetadata(null);
     setVideoDownloadUrl(null);
+    setFullscreenMetadata(null);
+    setFullscreenDownloadUrl(null);
+    setMediaKind('video');
+    setPostMetadata(null);
+    setMediaItems(null);
+    setZipDownloadUrl(null);
     setIsProcessing(true);
     setStatus('validating');
     setProgress(10);
@@ -180,6 +202,10 @@ export default function App() {
     setVideoDownloadUrl(null);
     setFullscreenMetadata(null);
     setFullscreenDownloadUrl(null);
+    setMediaKind('video');
+    setPostMetadata(null);
+    setMediaItems(null);
+    setZipDownloadUrl(null);
     setIsProcessing(false);
   };
 
@@ -321,8 +347,20 @@ export default function App() {
             />
           )}
 
-          {/* Completed Section: Audio / Video Player & Download */}
-          {status === 'completed' && (downloadUrl || videoDownloadUrl) && (
+          {/* Completed Section: Post/Carousel Gallery OR Audio/Video Player & Download */}
+          {status === 'completed' && mediaItems && mediaItems.length > 0 && (
+            <div className="space-y-6 pt-2 animate-in fade-in duration-300">
+              <PostGallery
+                jobId={jobId}
+                mediaItems={mediaItems}
+                postMetadata={postMetadata}
+                zipDownloadUrl={zipDownloadUrl}
+                onReset={handleReset}
+              />
+            </div>
+          )}
+
+          {status === 'completed' && (!mediaItems || mediaItems.length === 0) && (downloadUrl || videoDownloadUrl) && (
             <div className="space-y-6 pt-2 animate-in fade-in duration-300">
               {/* Audio / Video Preview Player */}
               <AudioPlayer

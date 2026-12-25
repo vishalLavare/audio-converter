@@ -11,7 +11,7 @@ const PLATFORM_CONFIG = {
     exampleLabel: 'Use Example Reel',
     icon: InstagramIcon,
     accentBorder: 'focus-within:border-pink-500/80 focus-within:ring-pink-500/20',
-    hint: 'Instagram Reels, Video posts, or IGTV links are supported.',
+    hint: 'Instagram Reels, Video posts, single Photo posts, and Carousel (multiple items) are supported.',
   },
   youtube: {
     name: 'YouTube',

@@ -6,13 +6,15 @@ from typing import Dict, Optional
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import settings
 from app.models.schemas import (
     AudioMetadata,
     VideoMetadata,
+    PostMediaItem,
+    PostMetadata,
     ConvertRequest,
     ConvertResponse,
     JobStatusEnum,
@@ -64,7 +66,62 @@ async def process_conversion_task(
         jobs_db[job_id]["current_step"] = f"Validating public {platform_name} URL..."
         await asyncio.sleep(0.4)
 
-        # Step 2 & 3: Getting public media & Downloading
+        # Step 2: Check if this is an Instagram /p/ photo or multi-item carousel post
+        if platform == "instagram" and not audio_only and "/p/" in normalized_url:
+            jobs_db[job_id]["status"] = JobStatusEnum.DOWNLOADING
+            jobs_db[job_id]["progress"] = 25
+            jobs_db[job_id]["current_step"] = "Inspecting Instagram post media..."
+
+            inspection = await media_service.inspect_instagram_post(normalized_url)
+            post_kind = inspection.get("kind")
+
+            if post_kind in ("single_image", "carousel"):
+                entries = inspection.get("entries") or []
+                total_items = len(entries)
+                jobs_db[job_id]["progress"] = 35
+                jobs_db[job_id]["current_step"] = (
+                    f"Downloading Instagram carousel ({total_items} items)..."
+                    if total_items > 1
+                    else "Downloading Instagram photo..."
+                )
+
+                def _on_item_progress(current_idx: int, total_count: int):
+                    pct = 35 + int((current_idx / max(total_count, 1)) * 55)
+                    jobs_db[job_id]["progress"] = min(pct, 92)
+                    jobs_db[job_id]["current_step"] = (
+                        f"Downloading item {current_idx} of {total_count}..."
+                    )
+
+                media_items, post_metadata, zip_path = await media_service.download_instagram_post_items(
+                    info=inspection["info"],
+                    entries=entries,
+                    output_dir=job_dir,
+                    job_id=job_id,
+                    progress_callback=_on_item_progress
+                )
+
+                jobs_db[job_id]["status"] = JobStatusEnum.COMPLETED
+                jobs_db[job_id]["media_kind"] = "carousel" if len(media_items) > 1 else "post"
+                jobs_db[job_id]["progress"] = 100
+                jobs_db[job_id]["current_step"] = (
+                    f"Downloaded {len(media_items)} items from Instagram post."
+                    if len(media_items) > 1
+                    else "Instagram post photo downloaded successfully."
+                )
+                jobs_db[job_id]["download_url"] = None
+                jobs_db[job_id]["video_download_url"] = None
+                jobs_db[job_id]["fullscreen_download_url"] = None
+                jobs_db[job_id]["zip_download_url"] = f"/api/reel/download-zip/{job_id}" if zip_path else None
+                jobs_db[job_id]["metadata"] = None
+                jobs_db[job_id]["video_metadata"] = None
+                jobs_db[job_id]["fullscreen_metadata"] = None
+                jobs_db[job_id]["post_metadata"] = post_metadata
+                jobs_db[job_id]["media_items"] = media_items
+                jobs_db[job_id]["error"] = None
+                logger.info(f"Job {job_id} (instagram {jobs_db[job_id]['media_kind']}, {len(media_items)} items) completed.")
+                return
+
+        # Step 2 & 3: Getting public media & Downloading (video/audio flow)
         jobs_db[job_id]["status"] = JobStatusEnum.DOWNLOADING
         jobs_db[job_id]["progress"] = 35
         jobs_db[job_id]["current_step"] = f"Connecting to {platform_name}..."
@@ -242,13 +299,19 @@ async def convert_reel(
     jobs_db[job_id] = {
         "job_id": job_id,
         "platform": detected_platform,
+        "media_kind": "video",
         "status": JobStatusEnum.VALIDATING,
         "progress": 5,
         "current_step": f"Initializing {detected_platform.capitalize()} conversion job...",
         "download_url": None,
         "video_download_url": None,
+        "fullscreen_download_url": None,
+        "zip_download_url": None,
         "metadata": None,
         "video_metadata": None,
+        "fullscreen_metadata": None,
+        "post_metadata": None,
+        "media_items": None,
         "error": None,
         "url": normalized_url,
         "bitrate": bitrate,
@@ -297,17 +360,26 @@ async def get_job_status(job_id: str):
 
     meta_obj = AudioMetadata(**job["metadata"]) if job.get("metadata") else None
     video_meta_obj = VideoMetadata(**job["video_metadata"]) if job.get("video_metadata") else None
+    fullscreen_meta_obj = VideoMetadata(**job["fullscreen_metadata"]) if job.get("fullscreen_metadata") else None
+    post_meta_obj = PostMetadata(**job["post_metadata"]) if job.get("post_metadata") else None
+    media_items_list = [PostMediaItem(**item) for item in job["media_items"]] if job.get("media_items") else None
 
     return JobStatusResponse(
         job_id=valid_id,
         status=job["status"],
         platform=job.get("platform", "instagram"),
+        media_kind=job.get("media_kind", "video"),
         progress=job.get("progress", 0),
         current_step=job.get("current_step"),
         download_url=job.get("download_url"),
         video_download_url=job.get("video_download_url"),
+        fullscreen_download_url=job.get("fullscreen_download_url"),
+        zip_download_url=job.get("zip_download_url"),
         metadata=meta_obj,
         video_metadata=video_meta_obj,
+        fullscreen_metadata=fullscreen_meta_obj,
+        post_metadata=post_meta_obj,
+        media_items=media_items_list,
         error=job.get("error")
     )
 
@@ -453,6 +525,111 @@ async def download_mp3(job_id: str):
     return FileResponse(
         path=str(mp3_file),
         media_type="audio/mpeg",
+        filename=filename,
+        headers={
+            "Content-Disposition": cd_header,
+            "Cache-Control": "no-cache, no-store, must-revalidate"
+        }
+    )
+
+
+@router.get(
+    "/download-item/{job_id}/{item_index}",
+    summary="Download or preview an individual Instagram post/carousel item",
+    description="Returns a single photo or video item from a downloaded Instagram post or carousel."
+)
+async def download_post_item(
+    job_id: str,
+    item_index: int,
+    inline: bool = Query(default=False, description="Serve inline for preview instead of attachment")
+):
+    try:
+        valid_id = validate_job_id(job_id)
+    except ValidationError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid job ID.")
+
+    if item_index < 1 or item_index > 100:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid item index.")
+
+    job_dir = cleanup_service.get_job_dir(valid_id)
+    items_dir = job_dir / "items"
+    matches = [
+        f for f in items_dir.glob(f"item_{item_index:02d}.*")
+        if f.is_file() and f.stat().st_size > 0
+    ]
+    if not matches:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Requested post item not found or has expired."
+        )
+
+    item_file = matches[0]
+    ext = item_file.suffix.lower()
+    mime_map = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".mp4": "video/mp4",
+    }
+    media_type = mime_map.get(ext, "application/octet-stream")
+    filename = f"instagram_post_{item_index:02d}{ext}"
+
+    job = jobs_db.get(valid_id)
+    if job and job.get("media_items"):
+        for item in job["media_items"]:
+            if item.get("index") == item_index:
+                filename = item.get("filename") or filename
+                media_type = item.get("content_type") or media_type
+                break
+
+    if inline:
+        headers = {
+            "Content-Disposition": "inline",
+            "Cache-Control": "no-cache, no-store, must-revalidate"
+        }
+        return FileResponse(path=str(item_file), media_type=media_type, headers=headers)
+
+    cd_header = make_content_disposition_header(filename, default_fallback=f"post_item_{item_index:02d}")
+    return FileResponse(
+        path=str(item_file),
+        media_type=media_type,
+        filename=filename,
+        headers={
+            "Content-Disposition": cd_header,
+            "Cache-Control": "no-cache, no-store, must-revalidate"
+        }
+    )
+
+
+@router.get(
+    "/download-zip/{job_id}",
+    summary="Download all carousel post items as a ZIP archive",
+    description="Returns a ZIP file containing all downloaded photos and videos from an Instagram carousel post."
+)
+async def download_post_zip(job_id: str):
+    try:
+        valid_id = validate_job_id(job_id)
+    except ValidationError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid job ID.")
+
+    job_dir = cleanup_service.get_job_dir(valid_id)
+    zip_file = job_dir / "post_media.zip"
+    if not zip_file.exists() or zip_file.stat().st_size == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Requested ZIP archive not found or has expired."
+        )
+
+    filename = "instagram_post.zip"
+    job = jobs_db.get(valid_id)
+    if job and job.get("post_metadata") and job["post_metadata"].get("zip_filename"):
+        filename = job["post_metadata"]["zip_filename"]
+
+    cd_header = make_content_disposition_header(filename, default_fallback="instagram_post")
+    return FileResponse(
+        path=str(zip_file),
+        media_type="application/zip",
         filename=filename,
         headers={
             "Content-Disposition": cd_header,

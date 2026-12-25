@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -85,18 +85,49 @@ class VideoMetadata(BaseModel):
     file_size_bytes: Optional[int] = Field(None, description="File size in bytes")
 
 
+class PostMediaItem(BaseModel):
+    index: int = Field(..., description="1-based item index inside the post or carousel")
+    media_type: str = Field(..., description="Type of item: image or video")
+    filename: str = Field(..., description="Download filename for this item")
+    download_url: str = Field(..., description="Relative URL to download this specific item")
+    content_type: str = Field(default="image/jpeg", description="MIME content type")
+    file_size: Optional[str] = Field(None, description="Human-readable file size")
+    file_size_bytes: Optional[int] = Field(None, description="File size in bytes")
+    width: Optional[int] = Field(None, description="Media width in pixels if available")
+    height: Optional[int] = Field(None, description="Media height in pixels if available")
+    duration: Optional[str] = Field(None, description="Formatted duration for video items")
+
+
+class PostMetadata(BaseModel):
+    title: Optional[str] = Field(None, description="Post title")
+    caption: Optional[str] = Field(None, description="Post caption or description")
+    uploader: Optional[str] = Field(None, description="Post author display name")
+    channel: Optional[str] = Field(None, description="Post author username")
+    platform: Optional[str] = Field(default="instagram", description="Source platform")
+    item_count: int = Field(default=1, description="Total number of downloaded items")
+    image_count: int = Field(default=0, description="Number of image items")
+    video_count: int = Field(default=0, description="Number of video items")
+    zip_filename: Optional[str] = Field(None, description="ZIP filename when multiple items are present")
+    total_size: Optional[str] = Field(None, description="Human-readable total download size")
+    total_size_bytes: Optional[int] = Field(None, description="Total size in bytes")
+
+
 class JobStatusResponse(BaseModel):
     job_id: str
     status: JobStatusEnum
     platform: Optional[str] = Field(None, description="Platform source: instagram, youtube, facebook")
+    media_kind: Optional[str] = Field(default="video", description="Kind of result: video, post, or carousel")
     progress: int = Field(default=0, ge=0, le=100, description="Progress percentage")
     current_step: Optional[str] = Field(None, description="Current descriptive step")
     download_url: Optional[str] = Field(None, description="Relative URL to download the converted MP3 file")
     video_download_url: Optional[str] = Field(None, description="Relative URL to download the original MP4 video")
     fullscreen_download_url: Optional[str] = Field(None, description="Relative URL to download the cropped 16:9 full-screen MP4 video if letterboxed")
+    zip_download_url: Optional[str] = Field(None, description="Relative URL to download all carousel post items as a ZIP archive")
     metadata: Optional[AudioMetadata] = Field(None, description="Audio file metadata upon completion")
     video_metadata: Optional[VideoMetadata] = Field(None, description="Video file metadata upon completion")
     fullscreen_metadata: Optional[VideoMetadata] = Field(None, description="Cropped full-screen video metadata if applicable")
+    post_metadata: Optional[PostMetadata] = Field(None, description="Post/carousel metadata when downloading photo or multi-item posts")
+    media_items: Optional[List[PostMediaItem]] = Field(None, description="Individual media items for single-photo or carousel posts")
     error: Optional[str] = Field(None, description="Error message if conversion failed")
 
 
