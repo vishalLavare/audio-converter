@@ -236,9 +236,14 @@ source .venv/bin/activate
 # Install dependencies
 pip install -r requirements.txt
 
-# Start FastAPI development server
+# Start FastAPI development server (when inside the backend/ folder)
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
+
+> **Note:** Do **not** pass `--app-dir backend` when you are already inside the `backend/` folder (it will fail with `ModuleNotFoundError: No module named 'app'`). If you want to run it from the project root folder instead (with the venv activated), use:
+> ```bash
+> uvicorn app.main:app --app-dir backend --reload --host 0.0.0.0 --port 8000
+> ```
 
 The API will be available at `http://localhost:8000`.
 
