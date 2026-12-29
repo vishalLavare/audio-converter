@@ -28,7 +28,8 @@ import { Haptics, ImpactStyle } from '@capacitor/haptics';
 export default function BatchConverter({ 
   platform = 'instagram', 
   theme = {}, 
-  onPlatformChange 
+  onPlatformChange,
+  youtubeEnabled = true
 }) {
   const [items, setItems] = useState([]);
   const [bitrate, setBitrate] = useState('192k');
@@ -185,6 +186,11 @@ export default function BatchConverter({
 
   // Convert a single item and poll for completion
   const processSingleItem = async (item) => {
+    const lowerUrl = (item.url || '').toLowerCase();
+    if (!youtubeEnabled && (lowerUrl.includes('youtube.com') || lowerUrl.includes('youtu.be'))) {
+      throw new Error('YouTube is disabled on the live server. Run Localhost to enable YouTube.');
+    }
+
     // 1. Submit conversion with audio_only=true (fast audio-only stream extraction)
     const response = await convertMedia(item.url, bitrate, platform, true);
     const jobId = response.job_id;

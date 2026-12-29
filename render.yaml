@@ -17,3 +17,5 @@ services:
         value: "180"
       - key: CONVERSION_TIMEOUT_SECONDS
         value: "180"
+      - key: YOUTUBE_ENABLED
+        value: "false"

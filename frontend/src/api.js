@@ -40,6 +40,50 @@ export const getSavedServerUrl = () => {
   return localStorage.getItem('audio_converter_api_url') || '';
 };
 
+export const isLocalBackendUrl = (url = null) => {
+  const target = (url !== null && url !== undefined ? url : getBaseUrl() || '').trim();
+  if (!target) return false;
+  if (target.startsWith('/')) {
+    if (typeof window === 'undefined' || !window.location) return false;
+    const host = (window.location.hostname || '').toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+  }
+  try {
+    const parsed = new URL(target);
+    const host = (parsed.hostname || '').toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '10.0.2.2') {
+      return true;
+    }
+    if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+    if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+};
+
+export const fetchServerCapabilities = async () => {
+  const local = isLocalBackendUrl();
+  const baseUrl = getBaseUrl();
+  try {
+    const res = await axios.get(`${baseUrl}/health`, { timeout: 5000 });
+    const data = res.data || {};
+    const serverFlag = typeof data.youtube_enabled === 'boolean' ? data.youtube_enabled : local;
+    return {
+      online: true,
+      isLocal: local,
+      youtubeEnabled: local ? serverFlag : data.youtube_enabled === true,
+    };
+  } catch {
+    return {
+      online: false,
+      isLocal: local,
+      youtubeEnabled: false,
+    };
+  }
+};
+
 export const testServerConnection = async (url) => {
   const raw = (url && url.trim()) ? url.trim().replace(/\/+$/, '') : getBaseUrl().replace(/\/api$/, '');
   const cleanTarget = raw.endsWith('/api') ? raw.replace(/\/api$/, '') : raw;

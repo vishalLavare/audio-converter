@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Music, Sparkles, ShieldCheck, AlertCircle, Video, Layers, Server, FileSpreadsheet, Link2 } from 'lucide-react';
 import PlatformSelector from './components/PlatformSelector';
 import UrlInput from './components/UrlInput';
@@ -17,6 +17,7 @@ import {
   getVideoDownloadUrl,
   getFullscreenVideoDownloadUrl,
   getZipDownloadUrl,
+  fetchServerCapabilities,
 } from './api';
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
@@ -83,11 +84,30 @@ export default function App() {
   const [mediaItems, setMediaItems] = useState(null);
   const [zipDownloadUrl, setZipDownloadUrl] = useState(null);
   const [isServerModalOpen, setIsServerModalOpen] = useState(false);
+  const [youtubeEnabled, setYoutubeEnabled] = useState(false);
 
   const pollIntervalRef = useRef(null);
 
   const theme = PLATFORM_THEMES[platform] || PLATFORM_THEMES.instagram;
   const ActivePlatformIcon = theme.badgeIcon;
+
+  const refreshServerCapabilities = useCallback(async () => {
+    const caps = await fetchServerCapabilities();
+    setYoutubeEnabled(caps.youtubeEnabled);
+    if (!caps.youtubeEnabled) {
+      setPlatform((prev) => (prev === 'youtube' ? 'instagram' : prev));
+    }
+  }, []);
+
+  // Check backend capabilities on load and whenever tab regains focus
+  useEffect(() => {
+    refreshServerCapabilities();
+    const onFocus = () => {
+      refreshServerCapabilities();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshServerCapabilities]);
 
   // Initialize mobile status bar
   useEffect(() => {
@@ -151,6 +171,7 @@ export default function App() {
 
   const handlePlatformChange = (newPlatform) => {
     if (isProcessing) return;
+    if (newPlatform === 'youtube' && !youtubeEnabled) return;
     setPlatform(newPlatform);
     setError(null);
   };
@@ -159,6 +180,12 @@ export default function App() {
     e.preventDefault();
     if (!url.trim()) {
       setError(`Please enter a valid public ${theme.name} URL.`);
+      return;
+    }
+
+    const lowerUrl = url.trim().toLowerCase();
+    if (!youtubeEnabled && (platform === 'youtube' || lowerUrl.includes('youtube.com') || lowerUrl.includes('youtu.be'))) {
+      setError("YouTube downloads are disabled on the live server. Run the Localhost backend and select 'Localhost' in Server Settings to use YouTube.");
       return;
     }
 
@@ -288,11 +315,13 @@ export default function App() {
               selectedPlatform={platform}
               onSelectPlatform={handlePlatformChange}
               disabled={false}
+              youtubeEnabled={youtubeEnabled}
             />
             <BatchConverter
               platform={platform}
               theme={theme}
               onPlatformChange={handlePlatformChange}
+              youtubeEnabled={youtubeEnabled}
             />
           </div>
         ) : (
@@ -304,6 +333,7 @@ export default function App() {
                 selectedPlatform={platform}
                 onSelectPlatform={handlePlatformChange}
                 disabled={isProcessing}
+                youtubeEnabled={youtubeEnabled}
               />
 
             {/* Step 2: Media URL Input */}
@@ -313,6 +343,7 @@ export default function App() {
               platform={platform}
               onPlatformChange={handlePlatformChange}
               disabled={isProcessing}
+              youtubeEnabled={youtubeEnabled}
             />
 
             {/* Step 3: Quality Selector */}
@@ -414,6 +445,7 @@ export default function App() {
       <ServerSettingsModal
         isOpen={isServerModalOpen}
         onClose={() => setIsServerModalOpen(false)}
+        onServerChanged={refreshServerCapabilities}
       />
 
       {/* Footer */}

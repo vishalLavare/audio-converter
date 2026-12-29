@@ -40,7 +40,8 @@ export default function UrlInput({
   setUrl,
   platform = 'instagram',
   onPlatformChange,
-  disabled
+  disabled,
+  youtubeEnabled = true
 }) {
   const config = PLATFORM_CONFIG[platform] || PLATFORM_CONFIG.instagram;
   const PlatformIcon = config.icon;
@@ -162,7 +163,16 @@ export default function UrlInput({
       )}
 
       {/* Platform Mismatch Assistant Banner */}
-      {isMismatch && onPlatformChange && (
+      {isMismatch && detected === 'youtube' && !youtubeEnabled && (
+        <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-200 animate-in fade-in">
+          <span className="text-base">🔒</span>
+          <span>
+            YouTube downloads are disabled on the live server. Run the Localhost backend and select <strong className="text-white">Localhost</strong> in Server Settings to enable YouTube.
+          </span>
+        </div>
+      )}
+
+      {isMismatch && !(detected === 'youtube' && !youtubeEnabled) && onPlatformChange && (
         <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between text-xs text-amber-200 animate-in fade-in">
           <div className="flex items-center gap-2">
             <span className="text-base">💡</span>

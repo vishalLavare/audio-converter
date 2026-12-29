@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Settings, Server, CheckCircle2, AlertCircle, RefreshCw, X, Cloud, Laptop, Smartphone } from 'lucide-react';
 import { getSavedServerUrl, setCustomServerUrl, testServerConnection, getBaseUrl, DEFAULT_CLOUD_BACKEND } from '../api';
 
-export default function ServerSettingsModal({ isOpen, onClose }) {
+export default function ServerSettingsModal({ isOpen, onClose, onServerChanged }) {
   const [serverUrl, setServerUrl] = useState('');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null); // { ok: boolean, message: string }
@@ -33,6 +33,7 @@ export default function ServerSettingsModal({ isOpen, onClose }) {
 
   const handleSave = () => {
     setCustomServerUrl(serverUrl);
+    if (onServerChanged) onServerChanged();
     setSaveSuccess(true);
     setTimeout(() => {
       setSaveSuccess(false);
@@ -43,6 +44,7 @@ export default function ServerSettingsModal({ isOpen, onClose }) {
   const handleReset = () => {
     setCustomServerUrl('');
     setServerUrl(getBaseUrl().replace(/\/api$/, ''));
+    if (onServerChanged) onServerChanged();
     setTestResult({ ok: true, message: 'Reset to default backend configuration.' });
   };
 
@@ -119,6 +121,8 @@ export default function ServerSettingsModal({ isOpen, onClose }) {
             For live cloud: use <code className="text-purple-400">{DEFAULT_CLOUD_BACKEND}</code>.
             <br />
             For local Wi-Fi testing: use your PC's IP (e.g. <code className="text-slate-400">http://192.168.x.x:8000</code>).
+            <br />
+            YouTube is enabled only when connected to a running Localhost server.
           </p>
         </div>
 

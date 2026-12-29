@@ -1,7 +1,7 @@
 import os
 import tempfile
 from pathlib import Path
-from typing import List, Union
+from typing import List, Optional, Union
 from pydantic_settings import BaseSettings
 from pydantic import field_validator
 
@@ -35,6 +35,28 @@ class Settings(BaseSettings):
     # Optional Cookie Authentication (for YouTube bot challenge bypass on servers)
     COOKIES_FILE: str = ""
     YOUTUBE_COOKIES_TEXT: str = ""
+
+    # YouTube availability toggle:
+    # - None (default): enabled on localhost/local dev, auto-disabled on cloud hosts (e.g. Render)
+    # - True / False: explicit override via YOUTUBE_ENABLED env var
+    YOUTUBE_ENABLED: Optional[bool] = None
+
+    @field_validator("YOUTUBE_ENABLED", mode="before")
+    @classmethod
+    def parse_youtube_enabled(cls, v):
+        if v is None or v == "":
+            return None
+        return v
+
+    @property
+    def is_youtube_enabled(self) -> bool:
+        if self.YOUTUBE_ENABLED is not None:
+            return bool(self.YOUTUBE_ENABLED)
+        is_cloud = any(
+            os.getenv(k, "").strip().lower() in {"1", "true", "yes"}
+            for k in ("RENDER", "RAILWAY_ENVIRONMENT", "FLY_APP_NAME", "DYNO")
+        ) or bool(os.getenv("RAILWAY_ENVIRONMENT_NAME", "").strip())
+        return not is_cloud
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

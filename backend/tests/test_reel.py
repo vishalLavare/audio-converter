@@ -606,3 +606,74 @@ class TestInstagramPostAndCarousel:
             missing_item = client.get(f"/api/reel/download-item/{test_job_id}/9")
             assert missing_item.status_code == 404
 
+
+# 7. YouTube Localhost-Only Availability Tests
+class TestYouTubeAvailabilityGating:
+    def test_settings_auto_disables_youtube_on_render(self, monkeypatch):
+        from app.config import Settings
+        monkeypatch.delenv("YOUTUBE_ENABLED", raising=False)
+        monkeypatch.setenv("RENDER", "true")
+        s = Settings(_env_file=None)
+        assert s.is_youtube_enabled is False
+
+    def test_settings_enables_youtube_locally(self, monkeypatch):
+        from app.config import Settings
+        for key in ("YOUTUBE_ENABLED", "RENDER", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "FLY_APP_NAME", "DYNO"):
+            monkeypatch.delenv(key, raising=False)
+        s = Settings(_env_file=None)
+        assert s.is_youtube_enabled is True
+
+    def test_settings_explicit_override_and_empty_string(self, monkeypatch):
+        from app.config import Settings
+        monkeypatch.setenv("RENDER", "true")
+        monkeypatch.setenv("YOUTUBE_ENABLED", "true")
+        assert Settings(_env_file=None).is_youtube_enabled is True
+
+        monkeypatch.delenv("RENDER", raising=False)
+        monkeypatch.setenv("YOUTUBE_ENABLED", "false")
+        assert Settings(_env_file=None).is_youtube_enabled is False
+
+        monkeypatch.setenv("YOUTUBE_ENABLED", "")
+        assert Settings(_env_file=None).is_youtube_enabled is True
+
+    def test_health_endpoint_reports_youtube_enabled(self, client, monkeypatch):
+        from app.config import settings
+        monkeypatch.setattr(settings, "YOUTUBE_ENABLED", False)
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        assert res.json()["youtube_enabled"] is False
+
+        monkeypatch.setattr(settings, "YOUTUBE_ENABLED", True)
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        assert res.json()["youtube_enabled"] is True
+
+    def test_convert_blocks_youtube_when_disabled(self, client, monkeypatch):
+        from app.config import settings
+        monkeypatch.setattr(settings, "YOUTUBE_ENABLED", False)
+
+        for plat in ("youtube", "auto"):
+            res = client.post(
+                "/api/reel/convert",
+                json={
+                    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "platform": plat,
+                    "bitrate": "192k",
+                },
+            )
+            assert res.status_code == 403
+            data = res.json()
+            assert data["success"] is False
+            assert "disabled on the live server" in data["error"]
+
+        with patch("app.routes.reel.process_conversion_task"):
+            ig_res = client.post(
+                "/api/reel/convert",
+                json={
+                    "url": "https://www.instagram.com/reel/Daf2gF3vCzS/",
+                    "platform": "instagram",
+                    "bitrate": "192k",
+                },
+            )
+            assert ig_res.status_code == 200
+

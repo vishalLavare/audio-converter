@@ -292,6 +292,18 @@ async def convert_reel(
             content={"success": False, "error": ve.message}
         )
 
+    if detected_platform == "youtube" and not settings.is_youtube_enabled:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "success": False,
+                "error": (
+                    "YouTube downloads are disabled on the live server. "
+                    "Please run the Localhost backend and select 'Localhost' in Server Settings to use YouTube."
+                )
+            }
+        )
+
     bitrate = payload.bitrate or settings.DEFAULT_BITRATE
     job_id = str(uuid.uuid4())
 

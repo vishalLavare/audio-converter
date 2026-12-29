@@ -88,5 +88,6 @@ async def root():
 async def health_check():
     return {
         "status": "healthy",
-        "service": settings.APP_NAME
+        "service": settings.APP_NAME,
+        "youtube_enabled": settings.is_youtube_enabled,
     }
